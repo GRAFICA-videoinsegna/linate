@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Meteo Parcheggio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* margine di sicurezza per TV che tagliano i bordi: 0px, 1.5%, 2%, 3% ... */
+    --overscan: 0px;
+    --asphalt: #14181f;
+    --asphalt-2: #1d232d;
+    --line-white: #eef1f6;
+    --caution: #f5b400;
+    --caution-dark: #402e00;
+    --danger: #e8442c;
+    --calm-blue: #4fa3d1;
+    --muted: #8a93a3;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{
+    width:100%; height:100%;
+    background:var(--asphalt);
+    color:var(--line-white);
+    font-family:'Barlow', sans-serif;
+    overflow:hidden;
+  }
+  #app{
+    width:100vw; height:100vh;
+    display:flex; flex-direction:column;
+    position:relative;
+    overflow:hidden;
+    /* Se la TV taglia i bordi (overscan), alza questo valore: 1.5% / 2% / 3% */
+    padding:var(--overscan) var(--overscan) 0 var(--overscan);
+  }
+
+  /* --- Hazard bar: hidden by default, appears only during alerts --- */
+  #hazard{
+    display:none;
+    height:clamp(44px, 7vh, 64px);
+    width:100%;
+    background:repeating-linear-gradient(135deg, var(--caution), var(--caution) 22px, #1a1a1a 22px, #1a1a1a 44px);
+    align-items:center;
+    justify-content:center;
+    flex-shrink:0;
+  }
+  #hazard.active{display:flex;}
+  /* grandine: evidenziazione statica, nessuna animazione */
+  #hazard.hail span{ box-shadow:0 0 22px rgba(232,68,44,0.7); }
+  #hazard span{
+    background:var(--danger);
+    color:white;
+    font-family:'Barlow Condensed', sans-serif;
+    font-weight:700;
+    font-size:clamp(18px, 2.6vh, 28px);
+    letter-spacing:2px;
+    padding:6px 24px;
+    border-radius:6px;
+    text-transform:uppercase;
+    white-space:nowrap;
+  }
+
+  header{
+    padding:2.4vh 48px 0.6vh 48px;
+    display:flex;
+    justify-content:space-between;
+    align-items:baseline;
+    flex-shrink:0;
+  }
+  header .location{
+    font-family:'Barlow Condensed', sans-serif;
+    font-weight:700;
+    font-size:clamp(16px, 2.4vh, 26px);
+    letter-spacing:1px;
+    color:var(--muted);
+    text-transform:uppercase;
+  }
+  header .clock{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:clamp(16px, 2.4vh, 26px);
+    color:var(--muted);
+    letter-spacing:1px;
+  }
+
+  main{
+    flex:1;
+    min-height:0;              /* permette al blocco di rimpicciolirsi su schermi bassi */
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:5vw;
+    padding:0 48px;
+  }
+
+  .now-temp{
+    font-family:'Barlow Condensed', sans-serif;
+    font-weight:700;
+    font-size:min(220px, 21vh);
+    line-height:0.85;
+    display:flex;
+    align-items:flex-start;
+  }
+  .now-temp .unit{
+    font-size:min(80px, 7.5vh);
+    margin-top:1.5vh;
+    color:var(--muted);
+  }
+  .now-desc{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:min(44px, 4.4vh);
+    font-weight:600;
+    margin-top:10px;
+    color:var(--line-white);
+  }
+  .now-col{display:flex; flex-direction:column; align-items:flex-start;}
+  .now-icon{font-size:min(140px, 14vh); line-height:1;}
+  .now-icon.svg-icon svg{ height:min(150px, 15vh); width:auto; display:block; }
+
+  .divider{
+    width:2px; height:30vh;
+    background:linear-gradient(var(--asphalt), var(--muted), var(--asphalt));
+    opacity:0.4;
+  }
+
+  #hourly{
+    display:flex;
+    gap:0;
+    flex:1;
+    justify-content:space-between;
+  }
+  .hour-block{
+    display:flex; flex-direction:column; align-items:center;
+    gap:10px;
+    padding:0 14px;
+    border-left:1px solid rgba(255,255,255,0.08);
+  }
+  .hour-block:first-child{border-left:none;}
+  .hour-block .h{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:22px; color:var(--muted); text-transform:uppercase;
+  }
+  .hour-block .ic{font-size:44px;}
+  .hour-block .t{
+    font-family:'Barlow Condensed', sans-serif;
+    font-weight:700; font-size:34px;
+  }
+  .hour-block.alert .ic{filter: drop-shadow(0 0 6px var(--danger));}
+  .hour-block.alert .t{color:var(--danger);}
+
+  footer{
+    flex-shrink:0;
+    padding:1vh 48px 1.4vh 48px;
+  }
+  #hourly-wrap{ padding: 0 0 0 0; }
+  #week-summary-wrap{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    gap:10px;
+  }
+  /* Titolo "METEO GENERALE DELLA SETTIMANA": più grande e bianco */
+  #week-summary-wrap .footer-label{
+    font-size:min(32px, 3.2vh);
+    font-weight:700;
+    color:var(--line-white);
+    letter-spacing:3px;
+    margin-bottom:6px;
+    opacity:1;
+  }
+  #week-summary-wrap .big-icon{
+    font-size:min(250px, 26vh);   /* emoji (sole/nuvole/pioggia) */
+    line-height:1;
+  }
+  /* Icona SVG della settimana (grandine): più grande */
+  #week-summary-wrap .big-icon svg{
+    height:min(300px, 29vh);      /* <-- alza/abbassa qui la dimensione */
+    width:auto;
+    display:block;
+  }
+  #week-summary-wrap .week-sub{
+    font-family:'Barlow Condensed', sans-serif;
+    font-weight:700;
+    font-size:min(46px, 4.8vh);
+    line-height:1.05;
+    letter-spacing:1px;
+    text-transform:uppercase;   /* TUTTO MAIUSCOLO */
+    color:var(--line-white);
+    max-width:640px;
+  }
+  #week-summary-wrap.alert-hail .week-sub{ color: var(--danger); }
+  .footer-label{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:min(20px, 2.2vh); color:var(--muted); letter-spacing:2px;
+    text-transform:uppercase; margin-bottom:14px;
+  }
+
+  #weekly-section{
+    flex-shrink:0;
+    padding:1.6vh 48px 1.2vh 48px;
+    border-top:1px solid rgba(255,255,255,0.08);
+  }
+  #weekly{
+    display:flex;
+    justify-content:space-between;
+  }
+  .day-block{
+    display:flex; flex-direction:column; align-items:center;
+    gap:6px;
+    padding:0 10px;
+    border-left:1px solid rgba(255,255,255,0.08);
+    flex:1;
+  }
+  .day-block:first-child{border-left:none;}
+  .day-block .d{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:min(22px, 2.4vh); color:var(--line-white); text-transform:uppercase;
+    font-weight:600;
+  }
+  .day-block .ic{font-size:min(36px, 4vh);}
+  /* giorno con grandine: icona SVG al posto dell'emoji, stessa altezza */
+  .day-block .ic.svg-ic{ display:flex; align-items:center; justify-content:center; }
+  .day-block .ic.svg-ic svg{ height:min(42px, 4.6vh); width:auto; display:block; }
+  .day-block .range{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:min(24px, 2.6vh);
+  }
+  .day-block .cond{
+    font-family:'Barlow Condensed', sans-serif;
+    font-size:min(17px, 1.9vh);
+    letter-spacing:1px;
+    text-transform:uppercase;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .day-block.hail .cond{ color:var(--danger); }
+  .day-block .range .max{font-weight:700; color:var(--line-white);}
+  .day-block .range .min{color:var(--muted); margin-left:6px;}
+  .day-block.alert .ic{filter: drop-shadow(0 0 6px var(--danger));}
+  .day-block.alert .range .max{color:var(--danger);}
+  /* giorno con GRANDINE: evidenziato rispetto al semplice temporale */
+  .day-block.hail{
+    background:rgba(232,68,44,0.10);
+    border-radius:8px;
+    padding-bottom:1.2vh;   /* aria sotto il tag GRANDINE */
+  }
+  .day-block.hail .ic{filter: drop-shadow(0 0 10px var(--danger));}
+  .day-block.hail .d{color:var(--danger); font-weight:700;}
+  .hail-tag{
+    font-family:'Barlow Condensed', sans-serif;
+    font-weight:700;
+    font-size:min(15px, 1.7vh);
+    letter-spacing:1px;
+    white-space:nowrap;
+    text-transform:uppercase;
+    color:#fff;
+    background:var(--danger);
+    padding:1px 8px;
+    border-radius:4px;
+  }
+
+  #status{
+    position:absolute; bottom:0.6vh; right:20px;
+    font-size:min(14px, 1.6vh); color:var(--muted); opacity:0.5;
+  }
+  #status.stale{ color:var(--caution); opacity:1; font-weight:700; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="hazard"><span>⚠ Allerta grandine / temporale in arrivo</span></div>
+
+  <header>
+    <div class="location" id="loc-label">Parcheggio — Milano</div>
+    <div class="clock" id="clock">--:--</div>
+  </header>
+
+  <main>
+    <div class="now-col">
+      <div class="now-icon" id="now-icon">⛅</div>
+      <div class="now-temp"><span id="now-temp">--</span><span class="unit">°C</span></div>
+      <div class="now-desc" id="now-desc">Caricamento...</div>
+    </div>
+    <div class="divider"></div>
+    <div id="week-summary-wrap" style="flex:1;">
+      <div class="footer-label">Meteo generale della settimana</div>
+      <div class="big-icon" id="week-big-icon">☀️</div>
+      <div class="week-sub" id="week-big-sub">Caricamento...</div>
+    </div>
+  </main>
+
+  <div id="weekly-section">
+    <div class="footer-label">Prossimi 7 giorni</div>
+    <div id="weekly"></div>
+  </div>
+
+  <footer>
+    <div class="footer-label">Aggiornato automaticamente ogni 10 minuti · Fonte dati Open-Meteo</div>
+  </footer>
+
+  <div id="status"></div>
+</div>
+
+<script>
+/* =========================================================
+   CONFIGURAZIONE — modifica queste due righe per il sito
+   ========================================================= */
+const LAT = 45.468;   // <-- Novegro-Tregarezzo - Linate
+const LON = 9.2855;    // <-- Novegro-Tregarezzo - Linate
+const LOCATION_NAME = "Novegro-Tregarezzo - Linate"; // <-- nome mostrato in alto a sinistra
+
+/* Modello meteo usato da Open-Meteo.
+   ""  = best_match (default): sceglie il modello migliore e cuce i 7 giorni. CONSIGLIATO.
+   Alternative da provare (ATTENZIONE: hanno orizzonti brevi, i giorni finali
+   della striscia possono restare vuoti, e non è detto che diano i codici grandine):
+     "icon_d2"                    DWD 2km  ~48h   <- è quello che oggi ci dà la grandine
+     "italia_meteo_arpae_icon_2i" ARPAE 2km 60h
+     "meteoswiss_icon_ch2"        MeteoSwiss 2km 120h
+     "ecmwf_ifs025"               globale, 7+ giorni
+   Cambia questa riga e ricarica la pagina per confrontare. */
+const MODEL = "";
+
+/* Codici meteo WMO che indicano temporale/grandine/rischio (Open-Meteo) */
+const ALERT_CODES = new Set([95, 96, 99, 82]); // temporale, temporale con grandine, rovesci violenti
+
+const ICONS = {
+  0:"☀️",1:"🌤️",2:"⛅",3:"☁️",
+  45:"🌫️",48:"🌫️",
+  51:"🌦️",53:"🌦️",55:"🌧️",
+  56:"🌧️",57:"🌧️",
+  61:"🌧️",63:"🌧️",65:"🌧️",
+  66:"🌧️",67:"🌧️",
+  71:"🌨️",73:"🌨️",75:"❄️",77:"❄️",
+  80:"🌦️",81:"🌧️",82:"⛈️",
+  85:"🌨️",86:"❄️",
+  95:"⛈️",96:"⛈️",99:"⛈️"
+};
+const DESC = {
+  0:"Cielo sereno",1:"Prevalentemente sereno",2:"Parzialmente nuvoloso",3:"Nuvoloso",
+  45:"Nebbia",48:"Nebbia con brina",
+  51:"Pioviggine leggera",53:"Pioviggine",55:"Pioviggine intensa",
+  56:"Pioviggine gelata",57:"Pioviggine gelata intensa",
+  61:"Pioggia leggera",63:"Pioggia",65:"Pioggia intensa",
+  66:"Pioggia gelata",67:"Pioggia gelata intensa",
+  71:"Neve leggera",73:"Neve",75:"Neve intensa",77:"Granelli di neve",
+  80:"Rovesci leggeri",81:"Rovesci",82:"Rovesci violenti",
+  85:"Rovesci di neve",86:"Rovesci di neve intensi",
+  95:"Temporale",96:"Temporale con grandine",99:"Temporale con grandine forte"
+};
+
+/* Etichetta breve mostrata sotto ogni giorno nella striscia dei 7 giorni.
+   Serve perché ☀️ / 🌤️ / ⛅ / ☁️ da lontano si distinguono male. */
+const DESC_BREVE = {
+  0:"Sereno", 1:"Poco nuvoloso", 2:"Parz. nuvoloso", 3:"Nuvoloso",
+  45:"Nebbia", 48:"Nebbia",
+  51:"Pioviggine", 53:"Pioviggine", 55:"Pioviggine",
+  56:"Piogg. gelata", 57:"Piogg. gelata",
+  61:"Pioggia debole", 63:"Pioggia", 65:"Pioggia intensa",
+  66:"Piogg. gelata", 67:"Piogg. gelata",
+  71:"Neve debole", 73:"Neve", 75:"Neve intensa", 77:"Neve",
+  80:"Rovesci", 81:"Rovesci", 82:"Rovesci violenti",
+  85:"Rovesci di neve", 86:"Rovesci di neve",
+  95:"Temporale", 96:"Temporale", 99:"Temporale"
+};
+
+document.getElementById("loc-label").textContent = LOCATION_NAME;
+
+function updateClock(){
+  const now = new Date();
+  document.getElementById("clock").textContent =
+    now.toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'});
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+async function fetchWeather(){
+  try{
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}`
+      + `&current=temperature_2m,weather_code`
+      + `&hourly=temperature_2m,weather_code`
+      + `&daily=weather_code,temperature_2m_max,temperature_2m_min`
+      + `&forecast_days=7&timezone=auto`
+      + (MODEL ? `&models=${MODEL}` : ``);
+    const res = await fetch(url);
+    const data = await res.json();
+    render(data);
+    document.getElementById("status").textContent =
+      "Ultimo aggiornamento: " + new Date().toLocaleTimeString('it-IT');
+    document.getElementById("status").classList.remove("stale");
+  }catch(e){
+    const st = document.getElementById("status");
+    st.classList.add("stale");
+    st.textContent = "Connessione assente — dati non aggiornati (ultimo tentativo "
+      + new Date().toLocaleTimeString('it-IT') + ")";
+    setTimeout(fetchWeather, 60 * 1000);   // ritenta tra 1 minuto
+  }
+}
+
+function render(data){
+  const cur = data.current;
+  const code = cur.weather_code;
+  document.getElementById("now-temp").textContent = Math.round(cur.temperature_2m);
+  const nowIconEl = document.getElementById("now-icon");
+  if(HAIL_CODES.has(code)){
+    nowIconEl.innerHTML = SVG_HAIL;          // grandine in corso: icona dedicata
+    nowIconEl.classList.add("svg-icon");
+  } else {
+    nowIconEl.classList.remove("svg-icon");
+    nowIconEl.textContent = ICONS[code] || "❔";
+  }
+  document.getElementById("now-desc").textContent = DESC[code] || "—";
+
+  // --- previsioni settimanali ---
+  const daily = data.daily;
+
+  /* ---------------------------------------------------------------
+     CORREZIONE "OGGI"
+     Open-Meteo mette in daily.weather_code la condizione PIU' GRAVE
+     dell'INTERA giornata, comprese le ore già passate: un rovescio
+     alle 4 del mattino fa risultare "pioggia" anche alle 15 col sole.
+     Per il primo giorno ricalcoliamo il codice usando SOLO le ore che
+     mancano da adesso a fine giornata.
+     --------------------------------------------------------------- */
+  const todayCode = codiceOggiRimanente(data);
+
+  function codiceOggiRimanente(d){
+    try{
+      const h = d.hourly;
+      if(!h || !h.time || !h.weather_code) return null;
+      const oraCorrente = d.current.time.slice(0, 13);   // "2026-07-14T14"
+      const oggi = d.current.time.slice(0, 10);          // "2026-07-14"
+      const codici = [];
+      for(let i = 0; i < h.time.length; i++){
+        const t = h.time[i];
+        if(t.slice(0,10) !== oggi) continue;             // altro giorno
+        if(t.slice(0,13) < oraCorrente) continue;        // ora già passata
+        codici.push(h.weather_code[i]);
+      }
+      if(codici.length === 0) return null;               // siamo a fine giornata
+
+      /* Pericolo: grandine / temporale / rovesci violenti vincono
+         SEMPRE, anche una sola ora. Non si nasconde mai un rischio. */
+      const pericoli = codici.filter(c => ALERT_CODES.has(c));
+      if(pericoli.length > 0) return Math.max(...pericoli);
+
+      /* Altrimenti: condizione PREVALENTE nelle ore che restano.
+         Così un solo rovescio alle 22 non fa risultare "pioggia"
+         un pomeriggio di sole. */
+      const conteggio = new Map();
+      codici.forEach(c => conteggio.set(c, (conteggio.get(c) || 0) + 1));
+      let migliore = codici[0], nMax = 0;
+      conteggio.forEach((n, c) => {
+        if(n > nMax || (n === nMax && c > migliore)){ migliore = c; nMax = n; }
+      });
+      return migliore;
+    }catch(e){ return null; }
+  }
+  const weeklyEl = document.getElementById("weekly");
+  weeklyEl.innerHTML = "";
+  const dayNames = ["Dom","Lun","Mar","Mer","Gio","Ven","Sab"];
+
+  const hailDays = [];    // giorni con grandine (96, 99)
+  const stormDays = [];   // giorni con temporale / rovesci violenti (95, 82)
+
+  for(let i = 0; i < daily.time.length; i++){
+    const d = new Date(daily.time[i] + "T12:00:00");
+    const label = i === 0 ? "Oggi" : dayNames[d.getDay()];
+    const c = (i === 0 && todayCode !== null) ? todayCode : daily.weather_code[i];
+    const isAlert = ALERT_CODES.has(c);
+    const isHail = HAIL_CODES.has(c);
+
+    if(isHail) hailDays.push(label.toUpperCase());
+    else if(STORM_CODES.has(c)) stormDays.push(label.toUpperCase());
+
+    const block = document.createElement("div");
+    block.className = "day-block" + (isAlert ? " alert" : "") + (isHail ? " hail" : "");
+    block.innerHTML = `
+      <div class="d">${label}</div>
+      <div class="ic${isHail ? " svg-ic" : ""}">${isHail ? SVG_HAIL : (ICONS[c] || "❔")}</div>
+      <div class="range"><span class="max">${Math.round(daily.temperature_2m_max[i])}°</span><span class="min">${Math.round(daily.temperature_2m_min[i])}°</span></div>
+      <div class="cond">${DESC_BREVE[c] || "—"}</div>
+      ${isHail ? '<div class="hail-tag">Possibile grandine</div>' : ''}
+    `;
+    weeklyEl.appendChild(block);
+  }
+
+  /* --- barra di allerta: la grandine ha sempre la precedenza --- */
+  const hazard = document.getElementById("hazard");
+  const hazardSpan = hazard.querySelector("span");
+  hazard.classList.add("active");
+
+  hazard.classList.toggle("hail", HAIL_CODES.has(code) || hailDays.length > 0);
+
+  if(HAIL_CODES.has(code)){
+    hazardSpan.textContent = "⚠ Grandine in corso — mettere al riparo i veicoli";
+  } else if(hailDays.length > 0){
+    hazardSpan.textContent = "⚠ Possibile grandine durante la settimana";
+  } else if(STORM_CODES.has(code)){
+    hazardSpan.textContent = "⚠ Temporale in corso";
+  } else if(stormDays.length > 0){
+    hazardSpan.textContent = "⚠ Temporali previsti nei prossimi giorni";
+  } else {
+    hazard.classList.remove("active");
+  }
+
+  const codiciSettimana = daily.weather_code.slice();
+  if(todayCode !== null) codiciSettimana[0] = todayCode;
+  renderWeekSummary(codiciSettimana);
+}
+
+/* =========================================================
+   ICONA GENERALE DELLA SETTIMANA
+   Categorie, in ordine di priorità (le prime due "vincono"
+   anche con un solo giorno su 7, per sicurezza):
+   1) Grandine  (codici 96,99)      -> se presente anche 1 giorno
+   2) Temporale (codici 82,95)      -> se presente anche 1 giorno
+   3) Pioggia / Nuvoloso / Sole     -> condizione prevalente
+   ========================================================= */
+const HAIL_CODES = new Set([96, 99]);
+const STORM_CODES = new Set([82, 95]);
+const RAIN_CODES = new Set([51,53,55,56,57,61,63,65,66,67,80,81]);
+const SNOW_CODES = new Set([71,73,75,77,85,86]);
+const CLOUDY_CODES = new Set([2,3,45,48]);
+const CLEAR_CODES = new Set([0,1]);
+
+const SVG_HAIL = `<svg version="1.1" id="Livello_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" viewBox="0 0 128 128" style="enable-background:new 0 0 128 128;" xml:space="preserve">
+<style type="text/css">
+	.st0{fill:url(#SVGID_1_);}
+	.st1{opacity:0.2;}
+	.st2{fill:#424242;}
+	.st3{fill:url(#SVGID_2_);}
+	.st4{fill:#3D9CB1;}
+	.st5{fill:#42ABC4;}
+	.st6{fill:#4DCBEC;}
+	.st7{fill:#3D9DB5;}
+	.st8{fill:#51D4F7;}
+	.st9{fill:#46B5D1;}
+	.st10{fill:#4DCAEB;}
+</style>
+<linearGradient id="SVGID_1_" gradientUnits="userSpaceOnUse" x1="59.0112" y1="55.5961" x2="71.6672" y2="11.3441" gradientTransform="matrix(1 0 0 -1 0 129.4646)">
+	<stop  offset="0" style="stop-color:#FBC02D"/>
+	<stop  offset="1" style="stop-color:#FFEB3B"/>
+</linearGradient>
+<path class="st0" d="M51,121.8l13.8-24.3c0.4-0.7-0.1-1.5-0.9-1.5l-26.2-0.1c-1,0-1.4-1.2-0.7-1.8l34.2-30.3
+	c0.8-0.8,2.1,0.2,1.6,1.2L62.6,85.1c-0.3,0.7,0.1,1.5,0.9,1.5l26.8,0.2c0.9,0,1.4,1.2,0.7,1.8L52.6,123
+	C51.8,123.8,50.5,122.8,51,121.8z"/>
+<g class="st1">
+	<path class="st2" d="M65.4,73l-5.5,10.7c-0.7,1.2-0.6,2.7,0.1,3.9s2,1.9,3.4,1.9l21.7,0.1l-25.5,22.9L67.4,99c0.7-1.2,0.7-2.8,0-4
+		c-0.7-1.2-2.1-2-3.5-2l-21-0.1L65.4,73 M72,63.5c-0.2,0-0.5,0.1-0.7,0.3L37.1,94.1c-0.7,0.6-0.3,1.8,0.7,1.8L64,96
+		c0.8,0,1.3,0.8,0.9,1.5L51,121.8c-0.4,0.8,0.2,1.6,0.9,1.6c0.2,0,0.5-0.1,0.7-0.3l38.3-34.5c0.7-0.6,0.3-1.8-0.7-1.8l-26.8-0.2
+		c-0.8,0-1.3-0.8-0.9-1.5L72.9,65C73.3,64.3,72.7,63.5,72,63.5L72,63.5z"/>
+</g>
+<radialGradient id="SVGID_2_" cx="59.358" cy="134.1199" r="110.91" gradientTransform="matrix(1 0 0 -1 0 129.4646)" gradientUnits="userSpaceOnUse">
+	<stop  offset="0.2636" style="stop-color:#E3F2FD"/>
+	<stop  offset="0.9167" style="stop-color:#90CAF9"/>
+</radialGradient>
+<path class="st3" d="M103.2,36.6c-0.6,0-1.2,0-1.8,0.1c0.5-1.6,0.7-3.3,0.7-5.1c0-9.9-8-17.8-17.8-17.8c-4.2,0-8,1.5-11.1,3.9
+	C69.1,9.9,60.9,4.6,51.5,4.6C38,4.6,27,15.6,27,29.1c0,0.5,0,1,0,1.5C16.9,31.8,9,40.4,9,51c0,11.3,9,20.4,20.2,20.6
+	c3.8,6.5,11.2,11,19.9,11.1c8.4,0.1,15.7-4,19.7-10.1c3.2,3.5,7.8,5.7,12.9,5.7c7.3,0,13.6-4.5,16.2-10.9c1.7,0.6,3.5,0.9,5.3,0.9
+	c8.7,0,15.8-7.1,15.8-15.8C119,43.7,111.9,36.6,103.2,36.6z"/>
+<g class="st1">
+	<path class="st2" d="M51.5,7.6c8,0,15.3,4.4,19,11.5c0.4,0.8,1.2,1.4,2,1.5c0.2,0,0.4,0.1,0.6,0.1c0.7,0,1.3-0.2,1.9-0.6
+		c2.7-2.1,5.8-3.2,9.2-3.2c8.2,0,14.8,6.7,14.8,14.8c0,1.4-0.2,2.8-0.6,4.2c-0.3,1-0.1,2,0.6,2.8c0.6,0.7,1.4,1.1,2.3,1.1
+		c0.1,0,0.2,0,0.3,0c0.6-0.1,1.1-0.1,1.5-0.1c7.1,0,12.8,5.8,12.8,12.8s-5.8,12.8-12.8,12.8c-1.4,0-2.9-0.3-4.3-0.8
+		c-0.3-0.1-0.7-0.2-1-0.2c-1.2,0-2.3,0.7-2.8,1.9c-2.2,5.5-7.5,9-13.4,9c-4,0-7.9-1.7-10.7-4.7c-0.6-0.6-1.4-1-2.2-1
+		c-0.1,0-0.2,0-0.2,0c-0.9,0.1-1.8,0.8-2.3,1.6c-3.5,5.4-10,9-16.9,9h-0.2c-7.3,0-13.9-3.9-17.3-9.8c-0.5-0.9-1.5-1.6-2.5-1.6
+		C19.8,68.5,12,60.5,12,51c0-8.9,6.6-16.4,15.4-17.5c1.6-0.2,2.7-1.6,2.6-3.2c0-0.5,0-0.9,0-1.3C30,17.3,39.7,7.6,51.5,7.6
+		 M51.5,4.6C38,4.6,27,15.6,27,29.1c0,0.5,0,1,0,1.5C16.9,31.8,9,40.5,9,51c0,11.3,9,20.6,20.2,20.8C33,78.3,40.5,83,49.1,83h0.2
+		c8.3,0,15.5-4.3,19.5-10.3c3.2,3.5,7.8,5.6,12.9,5.6c7.3,0,13.6-4.6,16.2-10.9c1.7,0.6,3.5,0.9,5.3,0.9c8.7,0,15.8-7.1,15.8-15.8
+		s-7.1-15.8-15.8-15.8c-0.6,0-1.2,0-1.8,0.1c0.5-1.6,0.7-3.3,0.7-5.1c0-9.9-8-17.8-17.8-17.8c-4.2,0-8,1.5-11.1,3.9
+		C69.1,9.9,60.9,4.6,51.5,4.6L51.5,4.6z"/>
+</g>
+<g>
+	<g>
+		<g>
+			<polygon class="st4" points="14.3,85 14.3,88 7.1,83.9 9.7,82.4 			"/>
+		</g>
+		<g>
+			<polygon class="st5" points="19,82.4 21.6,83.9 14.3,88 14.3,85 			"/>
+		</g>
+		<g>
+			<polygon class="st6" points="19,77 21.6,75.5 21.6,83.9 19,82.4 			"/>
+		</g>
+		<g>
+			<polygon class="st7" points="9.7,82.4 7.1,83.9 7.1,75.5 9.7,77 			"/>
+		</g>
+		<g>
+			<polygon class="st8" points="14.3,74.3 14.3,71.3 21.6,75.5 19,77 			"/>
+		</g>
+		<g>
+			<polygon class="st9" points="9.7,77 7.1,75.5 14.3,71.3 14.3,74.3 			"/>
+		</g>
+		<g>
+			<polygon class="st10" points="14.3,74.3 19,77 19,82.4 14.3,85 9.7,82.4 9.7,77 			"/>
+		</g>
+	</g>
+	<g>
+		<g>
+			<polygon class="st4" points="18,107.3 18,110.3 10.8,106.2 13.4,104.7 			"/>
+		</g>
+		<g>
+			<polygon class="st5" points="22.7,104.7 25.3,106.2 18,110.3 18,107.3 			"/>
+		</g>
+		<g>
+			<polygon class="st6" points="22.7,99.3 25.3,97.8 25.3,106.2 22.7,104.7 			"/>
+		</g>
+		<g>
+			<polygon class="st7" points="13.4,104.7 10.8,106.2 10.8,97.8 13.4,99.3 			"/>
+		</g>
+		<g>
+			<polygon class="st8" points="18,96.6 18,93.6 25.3,97.8 22.7,99.3 			"/>
+		</g>
+		<g>
+			<polygon class="st9" points="13.4,99.3 10.8,97.8 18,93.6 18,96.6 			"/>
+		</g>
+		<g>
+			<polygon class="st10" points="18,96.6 22.7,99.3 22.7,104.7 18,107.3 13.4,104.7 13.4,99.3 			"/>
+		</g>
+	</g>
+	<g>
+		<g>
+			<polygon class="st4" points="38.9,119.6 38.9,122.6 31.6,118.4 34.2,116.9 			"/>
+		</g>
+		<g>
+			<polygon class="st5" points="43.6,116.9 46.2,118.4 38.9,122.6 38.9,119.6 			"/>
+		</g>
+		<g>
+			<polygon class="st6" points="43.6,111.5 46.2,110 46.2,118.4 43.6,116.9 			"/>
+		</g>
+		<g>
+			<polygon class="st7" points="34.2,116.9 31.6,118.4 31.6,110 34.2,111.5 			"/>
+		</g>
+		<g>
+			<polygon class="st8" points="38.9,108.8 38.9,105.8 46.2,110 43.6,111.5 			"/>
+		</g>
+		<g>
+			<polygon class="st9" points="34.2,111.5 31.6,110 38.9,105.8 38.9,108.8 			"/>
+		</g>
+		<g>
+			<polygon class="st10" points="38.9,108.8 43.6,111.5 43.6,116.9 38.9,119.6 34.2,116.9 34.2,111.5 			"/>
+		</g>
+	</g>
+	<g>
+		<g>
+			<polygon class="st4" points="83.1,119.6 83.1,122.6 75.9,118.4 78.5,116.9 			"/>
+		</g>
+		<g>
+			<polygon class="st5" points="87.8,116.9 90.4,118.4 83.1,122.6 83.1,119.6 			"/>
+		</g>
+		<g>
+			<polygon class="st6" points="87.8,111.5 90.4,110 90.4,118.4 87.8,116.9 			"/>
+		</g>
+		<g>
+			<polygon class="st7" points="78.5,116.9 75.9,118.4 75.9,110 78.5,111.5 			"/>
+		</g>
+		<g>
+			<polygon class="st8" points="83.1,108.8 83.1,105.8 90.4,110 87.8,111.5 			"/>
+		</g>
+		<g>
+			<polygon class="st9" points="78.5,111.5 75.9,110 83.1,105.8 83.1,108.8 			"/>
+		</g>
+		<g>
+			<polygon class="st10" points="83.1,108.8 87.8,111.5 87.8,116.9 83.1,119.6 78.5,116.9 78.5,111.5 			"/>
+		</g>
+	</g>
+	<g>
+		<g>
+			<polygon class="st4" points="110.3,107.4 110.3,110.4 103.1,106.2 105.7,104.7 			"/>
+		</g>
+		<g>
+			<polygon class="st5" points="115,104.7 117.6,106.2 110.3,110.4 110.3,107.4 			"/>
+		</g>
+		<g>
+			<polygon class="st6" points="115,99.3 117.6,97.8 117.6,106.2 115,104.7 			"/>
+		</g>
+		<g>
+			<polygon class="st7" points="105.7,104.7 103.1,106.2 103.1,97.8 105.7,99.3 			"/>
+		</g>
+		<g>
+			<polygon class="st8" points="110.3,96.6 110.3,93.6 117.6,97.8 115,99.3 			"/>
+		</g>
+		<g>
+			<polygon class="st9" points="105.7,99.3 103.1,97.8 110.3,93.6 110.3,96.6 			"/>
+		</g>
+		<g>
+			<polygon class="st10" points="110.3,96.6 115,99.3 115,104.7 110.3,107.4 105.7,104.7 105.7,99.3 			"/>
+		</g>
+	</g>
+	<g>
+		<g>
+			<polygon class="st4" points="107.2,85 107.2,88 100,83.8 102.6,82.3 			"/>
+		</g>
+		<g>
+			<polygon class="st5" points="111.9,82.3 114.5,83.8 107.2,88 107.2,85 			"/>
+		</g>
+		<g>
+			<polygon class="st6" points="111.9,77 114.5,75.5 114.5,83.8 111.9,82.3 			"/>
+		</g>
+		<g>
+			<polygon class="st7" points="102.6,82.3 100,83.8 100,75.5 102.6,77 			"/>
+		</g>
+		<g>
+			<polygon class="st8" points="107.2,74.3 107.2,71.3 114.5,75.5 111.9,77 			"/>
+		</g>
+		<g>
+			<polygon class="st9" points="102.6,77 100,75.5 107.2,71.3 107.2,74.3 			"/>
+		</g>
+		<g>
+			<polygon class="st10" points="107.2,74.3 111.9,77 111.9,82.3 107.2,85 102.6,82.3 102.6,77 			"/>
+		</g>
+	</g>
+</g>
+</svg>`;
+
+function renderWeekSummary(weeklyCodes){
+  const wrap = document.getElementById("week-summary-wrap");
+  const iconEl = document.getElementById("week-big-icon");
+  const subEl = document.getElementById("week-big-sub");
+
+  // 1) grandine: priorità assoluta, basta un solo giorno su 7
+  if(weeklyCodes.some(c => HAIL_CODES.has(c))){
+    iconEl.innerHTML = SVG_HAIL;
+    subEl.textContent = "Possibile grandine";
+    wrap.classList.add("alert-hail");
+    return;
+  }
+  wrap.classList.remove("alert-hail");
+
+  // 2) temporale: basta un solo giorno su 7
+  if(weeklyCodes.some(c => STORM_CODES.has(c))){
+    iconEl.textContent = "⛈️";
+    subEl.textContent = "Temporali previsti durante la settimana";
+    return;
+  }
+
+  // 3) altrimenti, condizione prevalente tra neve / pioggia / nuvoloso / sereno
+  let snowDays = 0, rainDays = 0, cloudyDays = 0, clearDays = 0;
+  weeklyCodes.forEach(c => {
+    if(SNOW_CODES.has(c)) snowDays++;
+    else if(RAIN_CODES.has(c)) rainDays++;
+    else if(CLOUDY_CODES.has(c)) cloudyDays++;
+    else if(CLEAR_CODES.has(c)) clearDays++;
+  });
+
+  if(snowDays > 0 && snowDays >= rainDays){
+    iconEl.textContent = "❄️";
+    subEl.textContent = "Neve prevista durante la settimana";
+  } else if(rainDays >= cloudyDays && rainDays >= clearDays && rainDays > 0){
+    iconEl.textContent = "🌧️";
+    subEl.textContent = "Piogge previste durante la settimana";
+  } else if(cloudyDays >= clearDays && cloudyDays > 0){
+    iconEl.textContent = "⛅";
+    subEl.textContent = "Cielo prevalentemente nuvoloso";
+  } else {
+    iconEl.textContent = "☀️";
+    subEl.textContent = "Prevalentemente sereno";
+  }
+}
+
+fetchWeather();
+setInterval(fetchWeather, 10 * 60 * 1000); // ogni 10 minuti
+</script>
+</body>
+</html>
